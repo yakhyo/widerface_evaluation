@@ -1,27 +1,41 @@
 # WiderFace-Evaluation
 
-Python Evaluation Code for [Wider Face Dataset](http://mmlab.ie.cuhk.edu.hk/projects/WIDERFace/)
+Python evaluation for the [WIDER FACE](http://shuoyang1213.me/WIDERFACE/) validation set (Easy, Medium and Hard AP).
+The ground truth is included in `ground_truth/`.
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+python setup.py build_ext --inplace
+```
 
 ## Usage
 
-##### before evaluating ....
-
-```
-python3 setup.py build_ext --inplace
+```bash
+python evaluation.py -p ./widerface_txt -g ./ground_truth
 ```
 
-##### evaluating
+## Prediction format
 
-**GroungTruth:** `wider_face_val.mat`, `wider_easy_val.mat`, `wider_medium_val.mat`,`wider_hard_val.mat`
+One file per val image, e.g. `widerface_txt/0--Parade/0_Parade_marchingband_1_20.txt`, holding the image name,
+the number of boxes, then one `x y w h score` line per box (top-left corner and size in pixels, score in [0, 1]):
 
+```text
+0_Parade_marchingband_1_20
+2
+349.91 254.20 25.23 32.15 0.990
+564.91 303.46 40.60 51.83 0.988
 ```
-python3 evaluation.py -p <your prediction dir> -g <groud truth dir>
-```
 
-## Bugs & Problems
+Write coordinates as floats and keep low-score boxes (e.g. score > 0.02): both affect AP.
+Images without detections still need a file with `0` boxes.
 
-Please issue
+## References
 
-## Acknowledgements
+- Based on [wondervictor/WiderFace-Evaluation](https://github.com/wondervictor/WiderFace-Evaluation) (MIT)
+- Box-overlap code from [Fast R-CNN](https://github.com/rbgirshick/fast-rcnn) by Sergey Karayev (MIT)
 
-Some code borrowed from Sergey Karayev
+## License
+
+Licensed under the [MIT License](LICENSE).

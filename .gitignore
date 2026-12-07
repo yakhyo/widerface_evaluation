@@ -1,0 +1,13 @@
+# Cython build outputs
+build/
+box_overlaps.c
+*.so
+
+# Python
+__pycache__/
+*.pyc
+
+# evaluation inputs / caches
+widerface_txt/
+
+.DS_Store

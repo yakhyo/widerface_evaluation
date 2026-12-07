@@ -5,12 +5,13 @@ mail: tianhengcheng@gmail.com
 copyright@wondervictor
 """
 
-import os
-import tqdm
-import pickle
 import argparse
+import os
+
 import numpy as np
+import tqdm
 from scipy.io import loadmat
+
 from bbox import bbox_overlaps
 
 
@@ -33,88 +34,51 @@ def get_gt_boxes(gt_dir):
     return facebox_list, event_list, file_list, hard_gt_list, medium_gt_list, easy_gt_list
 
 
-def get_gt_boxes_from_txt(gt_path, cache_dir):
-
-    cache_file = os.path.join(cache_dir, 'gt_cache.pkl')
-    if os.path.exists(cache_file):
-        f = open(cache_file, 'rb')
-        boxes = pickle.load(f)
-        f.close()
-        return boxes
-
-    f = open(gt_path, 'r')
-    state = 0
-    lines = f.readlines()
-    lines = list(map(lambda x: x.rstrip('\r\n'), lines))
-    boxes = {}
-    print(len(lines))
-    f.close()
-    current_boxes = []
-    current_name = None
-    for line in lines:
-        if state == 0 and '--' in line:
-            state = 1
-            current_name = line
-            continue
-        if state == 1:
-            state = 2
-            continue
-
-        if state == 2 and '--' in line:
-            state = 1
-            boxes[current_name] = np.array(current_boxes).astype('float32')
-            current_name = line
-            current_boxes = []
-            continue
-
-        if state == 2:
-            box = [float(x) for x in line.split(' ')[:4]]
-            current_boxes.append(box)
-            continue
-
-    f = open(cache_file, 'wb')
-    pickle.dump(boxes, f)
-    f.close()
-    return boxes
-
-
 def read_pred_file(filepath):
-
-    with open(filepath, 'r') as f:
+    """Read one prediction file: image name, box count, then one `x y w h score` line per box."""
+    with open(filepath) as f:
         lines = f.readlines()
-        img_file = lines[0].rstrip('\n\r')
-        lines = lines[2:]
-
-    # b = lines[0].rstrip('\r\n').split(' ')[:-1]
-    # c = float(b)
-    # a = map(lambda x: [[float(a[0]), float(a[1]), float(a[2]), float(a[3]), float(a[4])] for a in x.rstrip('\r\n').split(' ')], lines)
-    boxes = []
-    for line in lines:
-        line = line.rstrip('\r\n').split(' ')
-        if line[0] == '':
-            continue
-        # a = float(line[4])
-        boxes.append([float(line[0]), float(line[1]), float(line[2]), float(line[3]), float(line[4])])
-    boxes = np.array(boxes)
-    # boxes = np.array(list(map(lambda x: [float(a) for a in x.rstrip('\r\n').split(' ')], lines))).astype('float')
+    img_file = lines[0].rstrip('\r\n')
+    boxes = [[float(v) for v in line.split()[:5]] for line in lines[2:] if line.strip()]
+    boxes = np.array(boxes, dtype=np.float64).reshape(-1, 5)
+    # the PR computation below assumes descending score order, so sort instead of trusting the file
+    boxes = boxes[np.argsort(-boxes[:, 4], kind='stable')]
     return img_file.split('/')[-1], boxes
 
 
 def get_preds(pred_dir):
-    events = os.listdir(pred_dir)
+    # only event folders and .txt files count; stray files such as .DS_Store are skipped
+    events = sorted(e for e in os.listdir(pred_dir) if os.path.isdir(os.path.join(pred_dir, e)))
     boxes = dict()
     pbar = tqdm.tqdm(events)
 
     for event in pbar:
         pbar.set_description('Reading Predictions ')
         event_dir = os.path.join(pred_dir, event)
-        event_images = os.listdir(event_dir)
+        event_images = [f for f in os.listdir(event_dir) if f.endswith('.txt')]
         current_event = dict()
         for imgtxt in event_images:
             imgname, _boxes = read_pred_file(os.path.join(event_dir, imgtxt))
-            current_event[imgname.rstrip('.jpg')] = _boxes
+            current_event[imgname.removesuffix('.jpg')] = _boxes
         boxes[event] = current_event
     return boxes
+
+
+def check_missing_preds(pred, event_list, file_list, pred_dir):
+    """Raise a clear error if any val image has no prediction file."""
+    missing, total = [], 0
+    for i in range(len(event_list)):
+        event_name = str(event_list[i][0][0])
+        for img in file_list[i][0]:
+            total += 1
+            img_name = str(img[0][0])
+            if img_name not in pred.get(event_name, {}):
+                missing.append(f'{event_name}/{img_name}')
+    if missing:
+        raise FileNotFoundError(
+            f'{len(missing)} of {total} images have no prediction file in {pred_dir}, '
+            f'e.g. {", ".join(missing[:5])}'
+        )
 
 
 def norm_score(pred):
@@ -134,7 +98,7 @@ def norm_score(pred):
             max_score = max(_max, max_score)
             min_score = min(_min, min_score)
 
-    diff = max_score - min_score
+    diff = (max_score - min_score) or 1.0  # all scores equal: avoid division by zero
     for _, k in pred.items():
         for _, v in k.items():
             if len(v) == 0:
@@ -224,9 +188,11 @@ def voc_ap(rec, prec):
 
 
 def evaluation(pred, gt_path, iou_thresh=0.5):
-    pred = get_preds(pred)
-    norm_score(pred)
+    pred_dir = pred
+    pred = get_preds(pred_dir)
     facebox_list, event_list, file_list, hard_gt_list, medium_gt_list, easy_gt_list = get_gt_boxes(gt_path)
+    check_missing_preds(pred, event_list, file_list, pred_dir)
+    norm_score(pred)
     event_num = len(event_list)
     thresh_num = 1000
     settings = ['easy', 'medium', 'hard']
@@ -240,7 +206,7 @@ def evaluation(pred, gt_path, iou_thresh=0.5):
         # [hard, medium, easy]
         pbar = tqdm.tqdm(range(event_num))
         for i in pbar:
-            pbar.set_description('Processing {}'.format(settings[setting_id]))
+            pbar.set_description(f'Processing {settings[setting_id]}')
             event_name = str(event_list[i][0][0])
             img_list = file_list[i][0]
             pred_list = pred[event_name]
@@ -274,10 +240,11 @@ def evaluation(pred, gt_path, iou_thresh=0.5):
         aps.append(ap)
 
     print("==================== Results ====================")
-    print("Easy   Val AP: {}".format(aps[0]))
-    print("Medium Val AP: {}".format(aps[1]))
-    print("Hard   Val AP: {}".format(aps[2]))
+    print(f"Easy   Val AP: {aps[0]}")
+    print(f"Medium Val AP: {aps[1]}")
+    print(f"Hard   Val AP: {aps[2]}")
     print("=================================================")
+    return aps
 
 
 if __name__ == '__main__':
